@@ -9,9 +9,8 @@ import android.view.View
 import kotlin.math.sqrt
 
 /**
- * Game view using Android Canvas (NOT OpenGL).
- * Runs the game loop on a background thread, calls invalidate() to redraw.
- * This avoids all SurfaceView/Compose compositing problems.
+ * Game view — runs the game loop on a background thread, draws via Canvas.
+ * Handles touch input and event-triggered voice playback.
  */
 class GameView3D(context: Context) : View(context) {
 
@@ -39,7 +38,6 @@ class GameView3D(context: Context) : View(context) {
     private var hudThrottle = 0f
 
     init {
-        // Start game loop thread
         running = true
         gameThread = Thread {
             while (running) {
@@ -48,16 +46,13 @@ class GameView3D(context: Context) : View(context) {
                 lastFrameTime = now
 
                 updateGame(dt)
-
-                // Trigger redraw on main thread
                 postInvalidate()
 
-                // Sleep to target ~60fps
                 val frameTime = System.currentTimeMillis() - now
                 val sleepTime = (16 - frameTime).coerceAtLeast(1)
                 Thread.sleep(sleepTime)
             }
-        }.also { it.name = "GameLoop"; it.start() }
+        }.also { it.name = "GameLoop"; it.isDaemon = true; it.start() }
     }
 
     fun startGame() {
@@ -75,22 +70,17 @@ class GameView3D(context: Context) : View(context) {
 
     private fun updateGame(dt: Float) {
         if (width == 0 || height == 0) return
-
         renderer.setScreenSize(width.toFloat(), height.toFloat())
 
-        // Thrust from touch — intuitive mapping:
-        // Drag UP on screen = thrust FORWARD (toward Mars, +X)
-        // Drag LEFT/RIGHT on screen = thrust LEFT/RIGHT (-Z / +Z)
+        // Thrust from touch — natural mapping:
+        // Drag UP = forward (+X toward Mars), drag RIGHT = right (+Z)
         if (engine.state == GameEngine3D.GameState.PLAYING && touchActive) {
             val dx = touchCurX - touchStartX
             val dy = touchCurY - touchStartY
             val len = sqrt(dx * dx + dy * dy)
             if (len > 15f) {
-                // Screen dy inverted: dragging up = negative dy on screen
-                // Forward = -dy (up) → +X thrust
-                // Right = +dx → +Z thrust
-                val nx = -(dy / len).coerceIn(-1f, 1f)  // up = forward
-                val nz = (dx / len).coerceIn(-1f, 1f)   // right = right
+                val nx = -(dy / len).coerceIn(-1f, 1f)
+                val nz = (dx / len).coerceIn(-1f, 1f)
                 engine.setThrust(Vec3(nx, 0f, nz))
             } else {
                 engine.clearThrust()
@@ -99,17 +89,20 @@ class GameView3D(context: Context) : View(context) {
             engine.clearThrust()
         }
 
+        // Check for game events BEFORE updating
         val prevState = engine.state
         engine.update(dt)
 
+        // Handle pending events
+        if (!engine.pendingEventConsumed) {
+            val event = engine.consumeEvent()
+            if (event != GameEngine3D.GameEvent.NONE) {
+                voice.playEvent(event)
+            }
+        }
+
         // State transitions
         if (prevState == GameEngine3D.GameState.PLAYING && engine.state != GameEngine3D.GameState.PLAYING) {
-            when (engine.state) {
-                GameEngine3D.GameState.WON -> voice.playWin()
-                GameEngine3D.GameState.LOST_CRASH -> voice.playCrash()
-                GameEngine3D.GameState.LOST_FUEL -> voice.playFuel()
-                else -> {}
-            }
             val finalState = engine.state
             val finalScore = engine.score
             mainHandler.post { onGameOver?.invoke(finalState, finalScore) }
@@ -120,7 +113,7 @@ class GameView3D(context: Context) : View(context) {
             voice.playRandomBabble()
         }
 
-        // HUD throttle
+        // HUD update (throttled)
         hudThrottle += dt
         if (hudThrottle > 0.1f) {
             hudThrottle = 0f
@@ -136,9 +129,7 @@ class GameView3D(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                touchActive = true
-                touchStartX = event.x; touchStartY = event.y
-                touchCurX = event.x; touchCurY = event.y
+                touchActive = systemTouchStart(event)
             }
             MotionEvent.ACTION_MOVE -> {
                 touchCurX = event.x; touchCurY = event.y
@@ -147,6 +138,12 @@ class GameView3D(context: Context) : View(context) {
                 touchActive = false
             }
         }
+        return true
+    }
+
+    private fun systemTouchStart(event: MotionEvent): Boolean {
+        touchStartX = event.x; touchStartY = event.y
+        touchCurX = event.x; touchCurY = event.y
         return true
     }
 

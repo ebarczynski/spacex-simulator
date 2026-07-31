@@ -140,7 +140,7 @@ class Canvas3DRenderer {
         for (p in engine.particles) {
             val proj = projectPoint(p.pos.x, p.pos.y, p.pos.z, camX) ?: continue
             val alpha = (p.life / p.maxLife).coerceIn(0f, 1f)
-            val sz = (10f / maxOf(proj[2], 1f)) * alpha + 1f
+            val sz = p.size * alpha + 1f
             particlePaint.color = Color.rgb(
                 (p.r * 255).toInt().coerceIn(0, 255),
                 (p.g * 255).toInt().coerceIn(0, 255),

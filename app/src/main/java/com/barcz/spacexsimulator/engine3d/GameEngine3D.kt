@@ -1,102 +1,121 @@
 package com.barcz.spacexsimulator.engine3d
 
-import kotlin.math.pow
-import kotlin.math.sqrt
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.*
 import java.util.Random
 
 /**
- * 3D Game state with gravity well physics.
- * The game plays in the XZ plane (top-down 3D view) with Y as up.
- * Planets exert gravity on the ship — visible vector field shows the pull.
+ * MARS OR BUST — Scientific Space Comedy
+ *
+ * Real physics:
+ *  - Inverse-square gravity: F = G * M / r²
+ *  - Gravity assists (slingshots) actually work — passing close to a planet
+ *    can increase your velocity for free
+ *  - Fuel follows simplified Tsiolkovsky: every burn costs fuel proportional
+ *    to thrust duration
+ *  - Drag simulates faint atmospheric/ion drag (not physically accurate but
+ *    keeps the game from spiraling forever)
+ *
+ * The game plays top-down on the XZ plane (X = forward toward Mars, Z = lateral).
  */
 class GameEngine3D {
 
     enum class GameState { MENU, PLAYING, WON, LOST_CRASH, LOST_FUEL }
+    enum class GameEvent {
+        NONE, APPROACH_VESTA, APPROACH_CERES, APPROACH_EROS, APPROACH_MARS,
+        SLINGSHOT, LOW_FUEL, BABBLES, DEATH_CRASH, DEATH_FUEL, WIN,
+        EVENT_INVESTORS, EVENT_TACO
+    }
 
     var state = GameState.MENU
         private set
 
-    // Ship
+    // === Ship ===
     var shipPos = Vec3(-14f, 0f, 0f)
         private set
     var shipVel = Vec3(0f, 0f, 0f)
         private set
-    var shipRot = 0f // yaw angle (radians)
+    var shipRot = 0f
+        private set
+    var shipSpeed = 0f
         private set
 
-    // Camera (third-person follow — behind and above ship)
-    var camPos = Vec3(-22f, 5f, 0f)
-        private set
-    var camLook = Vec3(-8f, 0f, 0f)
-        private set
-
+    // === Resources ===
     var fuel = 100f
         private set
     var score = 0
         private set
+    var slingshotCount = 0
+        private set
+    var maxGForce = 0f
+        private set
 
-    // Planets — gravity well sources
+    // === Planets ===
     data class Planet(
         val pos: Vec3,
         val radius: Float,
-        val mass: Float,       // gravitational mass
-        val color: Vec3,       // RGB 0-1
+        val mass: Float,
+        val color: Vec3,
         val name: String,
         var rotation: Float = 0f,
         val rotSpeed: Float = 0.3f,
-        val isGoal: Boolean = false
+        val isGoal: Boolean = false,
+        var approached: Boolean = false
     )
     val planets = mutableListOf<Planet>()
 
-    // Asteroids
+    // === Asteroids ===
     data class Asteroid(
-        var pos: Vec3,
-        var vel: Vec3,
-        var radius: Float,
-        var rotation: Vec3,
-        var rotSpeed: Vec3,
-        val seed: Long
+        var pos: Vec3, var vel: Vec3, var radius: Float,
+        var rotation: Float, val rotSpeed: Float, val seed: Long
     )
     val asteroids = mutableListOf<Asteroid>()
 
-    // Fuel pods
+    // === Fuel pods ===
     data class FuelPod(var pos: Vec3, var bobPhase: Float)
     val fuelPods = mutableListOf<FuelPod>()
 
-    // Particles
+    // === Particles ===
     data class Particle(
         var pos: Vec3, var vel: Vec3,
         var life: Float, var maxLife: Float,
-        var r: Float, var g: Float, var b: Float
+        var r: Float, var g: Float, var b: Float, var size: Float
     )
     val particles = mutableListOf<Particle>()
 
-    // Stars (far background)
-    data class Star3D(val pos: Vec3, val brightness: Float)
+    // === Stars ===
+    data class Star3D(val pos: Vec3, val brightness: Float, val twinklePhase: Float)
     val stars = mutableListOf<Star3D>()
+
+    // === Gravity field ===
+    data class FieldSample(val pos: Vec3, val dir: Vec3, val magnitude: Float)
+    val fieldSamples = mutableListOf<FieldSample>()
+
+    // === Camera follow ===
+    var camFollowX = -14f
+        private set
+    var camFollowZ = 0f
+        private set
 
     private val rng = Random()
     private var elapsed = 0f
     private var asteroidTimer = 0f
     private var fuelTimer = 0f
+    private var eventTimer = 0f
     private var distanceStart = -14f
-    private var distanceTotal = 34f // -14 to 20
+    private var distanceTotal = 34f
 
-    // Thrust input
+    // === Input ===
     var thrustDir = Vec3(0f, 0f, 0f)
         private set
     var isThrusting = false
         private set
 
-    // Vector field grid for gravity visualization
-    data class FieldSample(val pos: Vec3, val dir: Vec3, val magnitude: Float)
-    val fieldSamples = mutableListOf<FieldSample>()
-
-    // Babble index tracking
-    var lastBabbleIndex = -1
-    var babbleTrigger = 0f
+    // === Comedy event system ===
+    var pendingEvent = GameEvent.NONE
+        private set
+    private var lastApproachTimer = 0f
+    private var lowFuelAnnounced = false
+    private var prevPlanetDist = mutableMapOf<String, Float>()
 
     init {
         generateStars()
@@ -106,103 +125,98 @@ class GameEngine3D {
 
     private fun generateStars() {
         stars.clear()
-        repeat(300) {
-            val theta = rng.nextFloat() * 2f * Math.PI.toFloat()
-            val phi = (rng.nextFloat() - 0.5f) * Math.PI.toFloat()
-            val r = 80f + rng.nextFloat() * 20f
+        repeat(400) {
             stars.add(Star3D(
                 Vec3(
-                    r * cos(phi) * cos(theta),
-                    r * sin(phi) + 5f,
-                    r * cos(phi) * sin(theta)
+                    (rng.nextFloat() - 0.5f) * 80f,
+                    rng.nextFloat() * 20f + 2f,
+                    (rng.nextFloat() - 0.5f) * 60f
                 ),
-                0.3f + rng.nextFloat() * 0.7f
+                0.2f + rng.nextFloat() * 0.8f,
+                rng.nextFloat() * 6.28f
             ))
         }
     }
 
     fun startGame() {
         state = GameState.PLAYING
-        // Ship starts well clear of Earth (Earth is at -20 with radius 2.5)
         shipPos = Vec3(-14f, 0f, 0f)
-        shipVel = Vec3(3f, 0f, 0f)
+        shipVel = Vec3(4f, 0f, 0f)
         shipRot = 0f
         fuel = 100f
         score = 0
+        slingshotCount = 0
+        maxGForce = 0f
         elapsed = 0f
-        asteroidTimer = 3f
-        fuelTimer = 5f
+        asteroidTimer = 4f
+        fuelTimer = 6f
+        eventTimer = 12f
         asteroids.clear()
         fuelPods.clear()
         particles.clear()
+        camFollowX = -14f
+        camFollowZ = 0f
+        lowFuelAnnounced = false
 
         setupPlanets()
         distanceStart = shipPos.x
         distanceTotal = planets.find { it.isGoal }!!.pos.x - distanceStart
-
-        // Set camera directly behind ship, looking toward Mars
-        camPos = Vec3(shipPos.x - 8f, 5f, 0f)
-        camLook = Vec3(shipPos.x + 6f, 0f, 0f)
-
         generateFieldSamples()
-        babbleTrigger = 2f
+        babbleTrigger = 2.5f
     }
 
     private fun setupPlanets() {
         planets.clear()
-        // Earth (start)
+        // Earth (starting area)
         planets.add(Planet(
-            Vec3(-20f, 0f, 0f), radius = 2.5f, mass = 15f,
+            Vec3(-20f, 0f, 0f), radius = 2.5f, mass = 12f,
             color = Vec3(0.2f, 0.5f, 0.9f), name = "Earth", rotSpeed = 0.5f
         ))
-        // Intermediate planets — gravity well hazards
+        // Vesta — small, close to start, good slingshot
         planets.add(Planet(
-            Vec3(-8f, 0f, 6f), radius = 1.8f, mass = 8f,
-            color = Vec3(0.9f, 0.6f, 0.3f), name = "Vesta", rotSpeed = 0.8f
+            Vec3(-8f, 0f, 5f), radius = 1.5f, mass = 6f,
+            color = Vec3(0.85f, 0.65f, 0.35f), name = "Vesta", rotSpeed = 0.8f
         ))
+        // Ceres — larger, mid-field, strong gravity
         planets.add(Planet(
-            Vec3(0f, 0f, -7f), radius = 2.2f, mass = 12f,
-            color = Vec3(0.7f, 0.7f, 0.5f), name = "Ceres", rotSpeed = 0.4f
+            Vec3(0f, 0f, -6f), radius = 2.0f, mass = 10f,
+            color = Vec3(0.6f, 0.6f, 0.45f), name = "Ceres", rotSpeed = 0.4f
         ))
+        // Eros — small, near Mars, tricky
         planets.add(Planet(
-            Vec3(8f, 0f, 5f), radius = 1.5f, mass = 6f,
-            color = Vec3(0.6f, 0.4f, 0.8f), name = "Eros", rotSpeed = 1f
+            Vec3(8f, 0f, 5f), radius = 1.2f, mass = 4f,
+            color = Vec3(0.6f, 0.4f, 0.7f), name = "Eros", rotSpeed = 1f
         ))
         // Mars (goal)
         planets.add(Planet(
-            Vec3(20f, 0f, 0f), radius = 2.8f, mass = 20f,
-            color = Vec3(0.9f, 0.3f, 0.1f), name = "Mars",
+            Vec3(20f, 0f, 0f), radius = 2.8f, mass = 15f,
+            color = Vec3(0.85f, 0.3f, 0.1f), name = "Mars",
             rotSpeed = 0.3f, isGoal = true
         ))
     }
 
     /**
-     * Compute gravitational force on a body at the given position.
-     * Returns force vector.
+     * REAL inverse-square gravity.
+     * F = G * M / r²  directed toward the planet.
      */
     fun gravityAt(pos: Vec3): Vec3 {
-        var fx = 0f; var fy = 0f; var fz = 0f
+        var fx = 0f; var fz = 0f
         for (p in planets) {
             val dx = p.pos.x - pos.x
-            val dy = p.pos.y - pos.y
             val dz = p.pos.z - pos.z
-            val distSq = dx * dx + dy * dy + dz * dz + 0.5f // softening
+            val distSq = dx * dx + dz * dz + 0.5f // softening to avoid singularity
             val dist = sqrt(distSq)
             val force = p.mass / distSq
             fx += force * dx / dist
-            fy += force * dy / dist
             fz += force * dz / dist
         }
-        return Vec3(fx, fy, fz)
+        return Vec3(fx, 0f, fz)
     }
 
-    /**
-     * Sample the gravity field on a 2D grid for visualization.
-     */
     private fun generateFieldSamples() {
         fieldSamples.clear()
-        val range = 22f
-        val step = 2.5f
+        val range = 24f
+        val step = 2.2f
         var x = -range
         while (x <= range) {
             var z = -range
@@ -210,7 +224,7 @@ class GameEngine3D {
                 val pos = Vec3(x, 0f, z)
                 val g = gravityAt(pos)
                 val mag = g.length()
-                if (mag > 0.01f) {
+                if (mag > 0.005f) {
                     fieldSamples.add(FieldSample(pos, g.normalized(), mag.coerceAtMost(3f)))
                 }
                 z += step
@@ -220,17 +234,17 @@ class GameEngine3D {
     }
 
     fun setThrust(dir: Vec3) {
-        thrustDir = dir.normalized()
+        thrustDir = dir
         isThrusting = true
     }
 
     fun clearThrust() {
         isThrusting = false
-        thrustDir = Vec3.ZERO
     }
 
+    var babbleTrigger = 0f
+
     fun update(dt: Float) {
-        // Rotate planets always
         for (p in planets) p.rotation += p.rotSpeed * dt
 
         if (state != GameState.PLAYING) {
@@ -240,39 +254,47 @@ class GameEngine3D {
 
         elapsed += dt
 
-        // --- Ship physics ---
-
-        // Apply gravity
+        // === GRAVITY ===
+        val prevSpeed = shipVel.length()
         val gravity = gravityAt(shipPos)
-        shipVel = shipVel + gravity * dt * 2f
+        shipVel = shipVel + gravity * dt * 2.5f
+        shipSpeed = shipVel.length()
 
-        // Apply thrust
+        // Detect slingshot: speed increased significantly from gravity
+        if (shipSpeed > prevSpeed + 1.5f && prevSpeed > 0.5f) {
+            slingshotCount++
+            score += 200
+            triggerEvent(GameEvent.SLINGSHOT)
+            // Particle burst
+            burst(shipPos, 0.3f, 0.8f, 1f, 20)
+        }
+
+        // === THRUST (Tsiolkovsky-inspired fuel cost) ===
         if (isThrusting && fuel > 0f) {
-            val thrustAccel = 25f
+            val thrustAccel = 22f
             shipVel = shipVel + thrustDir * thrustAccel * dt
-            fuel -= 6f * dt
+            // Fuel cost proportional to thrust (Δm ∝ thrust * dt)
+            fuel -= 5.5f * dt
             if (fuel < 0f) fuel = 0f
             emitThrust(dt)
         }
 
-        // Drag
-        shipVel = shipVel * (1f - 0.15f * dt)
+        // Drag (simulates tiny atmospheric/ion drag for playability)
+        shipVel = shipVel * (1f - 0.12f * dt)
 
         // Cap velocity
-        val maxSpeed = 20f
-        val speed = shipVel.length()
-        if (speed > maxSpeed) {
-            shipVel = shipVel * (maxSpeed / speed)
+        val maxSpeed = 22f
+        if (shipSpeed > maxSpeed) {
+            shipVel = shipVel * (maxSpeed / shipSpeed)
         }
 
-        // Update ship position
+        // Update position
         shipPos = shipPos + shipVel * dt
 
         // Ship rotation follows velocity
         val speed2d = sqrt(shipVel.x * shipVel.x + shipVel.z * shipVel.z)
         if (speed2d > 0.1f) {
-            val targetRot = kotlin.math.atan2(shipVel.x, shipVel.z)
-            // Smooth rotation
+            val targetRot = atan2(shipVel.x, shipVel.z)
             var diff = targetRot - shipRot
             while (diff > Math.PI.toFloat()) diff -= 2f * Math.PI.toFloat()
             while (diff < -Math.PI.toFloat()) diff += 2f * Math.PI.toFloat()
@@ -280,103 +302,159 @@ class GameEngine3D {
         }
 
         // Clamp play area
-        if (shipPos.x < -24f) { shipPos = Vec3(-24f, shipPos.y, shipPos.z); shipVel = Vec3(kotlin.math.abs(shipVel.x), shipVel.y, shipVel.z) }
-        if (shipPos.x > 24f) { shipPos = Vec3(24f, shipPos.y, shipPos.z); shipVel = Vec3(-kotlin.math.abs(shipVel.x), shipVel.y, shipVel.z) }
-        if (shipPos.z < -15f) { shipPos = Vec3(shipPos.x, shipPos.y, -15f); shipVel = Vec3(shipVel.x, shipVel.y, kotlin.math.abs(shipVel.z)) }
-        if (shipPos.z > 15f) { shipPos = Vec3(shipPos.x, shipPos.y, 15f); shipVel = Vec3(shipVel.x, shipVel.y, -kotlin.math.abs(shipVel.z)) }
+        if (shipPos.x < -24f) { shipPos = Vec3(-24f, shipPos.y, shipPos.z); shipVel = Vec3(abs(shipVel.x), shipVel.y, shipVel.z) }
+        if (shipPos.x > 24f) { shipPos = Vec3(24f, shipPos.y, shipPos.z); shipVel = Vec3(-abs(shipVel.x), shipVel.y, shipVel.z) }
+        if (shipPos.z < -16f) { shipPos = Vec3(shipPos.x, shipPos.y, -16f); shipVel = Vec3(shipVel.x, shipVel.y, abs(shipVel.z)) }
+        if (shipPos.z > 16f) { shipPos = Vec3(shipPos.x, shipPos.y, 16f); shipVel = Vec3(shipVel.x, shipVel.y, -abs(shipVel.z)) }
 
-        // --- Check planet collisions / gravity well death ---
+        // === PLANET INTERACTIONS ===
         for (p in planets) {
-            val dist = (p.pos - shipPos).length()
+            val dist = sqrt(
+                (p.pos.x - shipPos.x).pow(2) +
+                (p.pos.z - shipPos.z).pow(2)
+            )
+
+            // Collision
             if (dist < p.radius + 0.5f) {
                 if (p.isGoal) {
                     state = GameState.WON
                     score += fuel.toInt() * 5
-                    explode(shipPos, 0.9f, 0.5f, 0.1f)
+                    score += slingshotCount * 200
+                    burst(shipPos, 0.9f, 0.5f, 0.1f, 50)
+                    triggerEvent(GameEvent.WIN)
                     return
                 } else {
                     state = GameState.LOST_CRASH
-                    explode(shipPos, 1f, 0.3f, 0f)
+                    burst(shipPos, 1f, 0.3f, 0f, 60)
+                    triggerEvent(GameEvent.DEATH_CRASH)
                     return
                 }
             }
+
+            // Approach detection (for comedy events)
+            val prevDist = prevPlanetDist[p.name] ?: 999f
+            if (dist < 5f && !p.approached && !p.isGoal) {
+                p.approached = true
+                when (p.name) {
+                    "Vesta" -> triggerEvent(GameEvent.APPROACH_VESTA)
+                    "Ceres" -> triggerEvent(GameEvent.APPROACH_CERES)
+                    "Eros" -> triggerEvent(GameEvent.APPROACH_EROS)
+                }
+                lastApproachTimer = 2f
+            }
+            if (p.isGoal && dist < 6f && !p.approached) {
+                p.approached = true
+                triggerEvent(GameEvent.APPROACH_MARS)
+            }
+            prevPlanetDist[p.name] = dist
         }
 
-        // Out of fuel check (give a small grace period)
+        // === LOW FUEL WARNING ===
+        if (fuel < 25f && !lowFuelAnnounced) {
+            lowFuelAnnounced = true
+            triggerEvent(GameEvent.LOW_FUEL)
+        }
+
+        // === FUEL DEPLETION ===
         if (fuel <= 0f && elapsed > 3f) {
-            state = GameState.LOST_FUEL
-            return
+            // Give a 3-second grace period of drift before death
+            if (fuel <= 0f && shipSpeed < 0.5f) {
+                state = GameState.LOST_FUEL
+                triggerEvent(GameEvent.DEATH_FUEL)
+                return
+            }
         }
 
-        // --- Asteroids ---
+        // === ASTEROIDS ===
         asteroidTimer -= dt
         if (asteroidTimer <= 0f) {
             spawnAsteroid()
-            asteroidTimer = maxOf(1.5f, 4f - elapsed * 0.04f)
+            asteroidTimer = maxOf(1.2f, 3.5f - elapsed * 0.03f)
         }
 
         val aIt = asteroids.iterator()
         while (aIt.hasNext()) {
             val a = aIt.next()
-            // Asteroids also affected by gravity
             val ag = gravityAt(a.pos)
             a.vel = a.vel + ag * dt * 0.5f
             a.pos = a.pos + a.vel * dt
-            a.rotation = a.rotation + a.rotSpeed * dt
+            a.rotation += a.rotSpeed * dt
 
-            // Remove far off-range
             if (a.pos.x < -30 || a.pos.x > 30 || a.pos.z < -20 || a.pos.z > 20) {
                 aIt.remove(); continue
             }
 
-            // Collision with ship
-            val dist = (a.pos - shipPos).length()
+            val dist = sqrt((a.pos.x - shipPos.x).pow(2) + (a.pos.z - shipPos.z).pow(2))
             if (dist < a.radius + 0.6f) {
                 state = GameState.LOST_CRASH
-                explode(shipPos, 1f, 0.3f, 0f)
+                burst(shipPos, 1f, 0.3f, 0f, 60)
+                triggerEvent(GameEvent.DEATH_CRASH)
                 return
             }
         }
 
-        // --- Fuel pods ---
+        // === FUEL PODS ===
         fuelTimer -= dt
         if (fuelTimer <= 0f) {
             fuelPods.add(FuelPod(
-                Vec3(-12f + rng.nextFloat() * 24f, 0f, -10f + rng.nextFloat() * 20f),
+                Vec3(-10f + rng.nextFloat() * 22f, 0f, -10f + rng.nextFloat() * 20f),
                 rng.nextFloat() * 6.28f
             ))
-            fuelTimer = 5f + rng.nextFloat() * 5f
+            fuelTimer = 4f + rng.nextFloat() * 4f
         }
 
         val fpIt = fuelPods.iterator()
         while (fpIt.hasNext()) {
             val fp = fpIt.next()
             fp.bobPhase += dt * 3f
-            val dist = (fp.pos - shipPos).length()
+            val dist = sqrt((fp.pos.x - shipPos.x).pow(2) + (fp.pos.z - shipPos.z).pow(2))
             if (dist < 1.5f) {
                 fuel = minOf(100f, fuel + 30f)
                 score += 100
-                explode(fp.pos, 0.2f, 0.8f, 0.2f)
+                burst(fp.pos, 0.2f, 0.8f, 0.2f, 15)
                 fpIt.remove()
+                lowFuelAnnounced = false // re-allow low fuel warning
             }
         }
 
-        // --- Camera (chase cam — directly behind ship, looking toward Mars) ---
-        // Camera sits behind the ship on the -X side, elevated, looking forward
-        val camTarget = Vec3(
-            shipPos.x - 8f,   // behind the ship
-            5f,               // elevated above the plane
-            shipPos.z * 0.3f  // slight Z follow but mostly behind
-        )
-        camPos = camPos.lerp(camTarget, 3f * dt)
-        // Look at a point ahead of the ship toward Mars
-        camLook = camLook.lerp(Vec3(shipPos.x + 6f, 0f, shipPos.z * 0.5f), 4f * dt)
+        // === RANDOM COMEDY EVENTS ===
+        eventTimer -= dt
+        if (eventTimer <= 0f) {
+            eventTimer = 15f + rng.nextFloat() * 15f
+            triggerEvent(if (rng.nextBoolean()) GameEvent.EVENT_INVESTORS else GameEvent.EVENT_TACO)
+        }
+
+        // === CAMERA FOLLOW ===
+        val targetCamX = shipPos.x + 3f
+        val targetCamZ = shipPos.z * 0.4f
+        camFollowX += (targetCamX - camFollowX) * minOf(1f, 2.5f * dt)
+        camFollowZ += (targetCamZ - camFollowZ) * minOf(1f, 2.5f * dt)
 
         // Score
-        score += (dt * 20f).toInt()
-
-        // Babble trigger
+        score += (dt * 15f).toInt()
         babbleTrigger -= dt
+    }
+
+    var pendingEventConsumed = true
+
+    private fun triggerEvent(event: GameEvent) {
+        pendingEvent = event
+        pendingEventConsumed = false
+    }
+
+    fun consumeEvent(): GameEvent {
+        val ev = pendingEvent
+        pendingEvent = GameEvent.NONE
+        pendingEventConsumed = true
+        return ev
+    }
+
+    fun isReadyToBabble(): Boolean {
+        if (babbleTrigger <= 0f && state == GameState.PLAYING) {
+            babbleTrigger = 4f + rng.nextFloat() * 4f
+            return true
+        }
+        return false
     }
 
     private fun spawnAsteroid() {
@@ -387,60 +465,47 @@ class GameEngine3D {
             2 -> Vec3(-22f, 0f, -14f + rng.nextFloat() * 28f)
             else -> Vec3(22f, 0f, -14f + rng.nextFloat() * 28f)
         }
-        val speed = 1f + rng.nextFloat() * 2f + elapsed * 0.03f
+        val speed = 1f + rng.nextFloat() * 1.5f + elapsed * 0.02f
         val towardCenter = Vec3(-pos.x, 0f, -pos.z).normalized()
         val vel = towardCenter * speed + Vec3(
             (rng.nextFloat() - 0.5f) * 2f, 0f, (rng.nextFloat() - 0.5f) * 2f
         )
-        val seed = rng.nextLong()
         asteroids.add(Asteroid(
             pos = pos, vel = vel,
-            radius = 0.5f + rng.nextFloat() * 0.8f,
-            rotation = Vec3(0f, 0f, 0f),
-            rotSpeed = Vec3(
-                (rng.nextFloat() - 0.5f) * 3f,
-                (rng.nextFloat() - 0.5f) * 3f,
-                (rng.nextFloat() - 0.5f) * 3f
-            ),
-            seed = seed
+            radius = 0.5f + rng.nextFloat() * 0.7f,
+            rotation = 0f,
+            rotSpeed = (rng.nextFloat() - 0.5f) * 4f,
+            seed = rng.nextLong()
         ))
     }
 
     private fun emitThrust(dt: Float) {
-        val count = 2
         val backward = Vec3(-sin(shipRot) * 0.5f, 0f, -cos(shipRot) * 0.5f)
-        repeat(count) {
-            val pos = shipPos + backward + Vec3(
-                (rng.nextFloat() - 0.5f) * 0.3f, 0f, (rng.nextFloat() - 0.5f) * 0.3f
-            )
-            val vel = backward * 3f + Vec3(
-                (rng.nextFloat() - 0.5f) * 1f, 0f, (rng.nextFloat() - 0.5f) * 1f
-            )
+        repeat(3) {
             particles.add(Particle(
-                pos, vel,
-                life = 0.4f, maxLife = 0.4f,
-                r = 1f, g = 0.5f + rng.nextFloat() * 0.3f, b = 0.1f
+                pos = shipPos + backward + Vec3(
+                    (rng.nextFloat() - 0.5f) * 0.3f, 0f, (rng.nextFloat() - 0.5f) * 0.3f
+                ),
+                vel = backward * 4f + Vec3(
+                    (rng.nextFloat() - 0.5f) * 1.5f, 0f, (rng.nextFloat() - 0.5f) * 1.5f
+                ),
+                life = 0.3f + rng.nextFloat() * 0.3f, maxLife = 0.6f,
+                r = 1f, g = 0.5f + rng.nextFloat() * 0.3f, b = 0.1f, size = 3f
             ))
         }
     }
 
-    private fun explode(pos: Vec3, r: Float, g: Float, b: Float) {
-        repeat(40) {
+    fun burst(pos: Vec3, r: Float, g: Float, b: Float, count: Int) {
+        repeat(count) {
             val theta = rng.nextFloat() * 2f * Math.PI.toFloat()
-            val phi = (rng.nextFloat() - 0.5f) * Math.PI.toFloat()
-            val speed = 2f + rng.nextFloat() * 5f
-            val vel = Vec3(
-                speed * cos(phi) * cos(theta),
-                speed * sin(phi),
-                speed * cos(phi) * sin(theta)
-            )
+            val speed = 2f + rng.nextFloat() * 6f
             particles.add(Particle(
-                pos, vel,
-                life = 0.5f + rng.nextFloat() * 1f,
-                maxLife = 1.5f,
+                pos = pos,
+                vel = Vec3(speed * cos(theta), 0f, speed * sin(theta)),
+                life = 0.4f + rng.nextFloat() * 1.2f, maxLife = 1.6f,
                 r = r + (rng.nextFloat() - 0.5f) * 0.2f,
                 g = g + (rng.nextFloat() - 0.5f) * 0.2f,
-                b = b
+                b = b, size = 2f + rng.nextFloat() * 3f
             ))
         }
     }
@@ -459,13 +524,5 @@ class GameEngine3D {
     fun progress(): Float {
         if (distanceTotal <= 0f) return 0f
         return ((shipPos.x - distanceStart) / distanceTotal).coerceIn(0f, 1f)
-    }
-
-    fun isReadyToBabble(): Boolean {
-        if (babbleTrigger <= 0f && state == GameState.PLAYING) {
-            babbleTrigger = 3f + rng.nextFloat() * 3f
-            return true
-        }
-        return false
     }
 }
