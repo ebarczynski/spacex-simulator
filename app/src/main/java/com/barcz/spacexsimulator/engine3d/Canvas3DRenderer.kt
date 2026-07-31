@@ -50,74 +50,35 @@ class Canvas3DRenderer {
     private var screenW = 1920f
     private var screenH = 1080f
 
-    // Camera parameters
-    private val fov = 800f
-    private val camDistance = 14f  // how far behind the ship
-    private val camHeight = 7f     // how high above the plane
-    private val camPitch = 0.35f   // tilt angle (radians) — looking down at the plane
+    // Camera parameters — top-down view for clarity
+    private val fov = 600f
+    private val camHeight = 22f    // camera height above the plane (zoom level)
+    private var camFollowX = -14f  // camera smoothly follows ship X
+    private var camFollowZ = 0f    // camera smoothly follows ship Z
 
     /**
-     * Project a 3D world point to 2D screen coordinates.
-     * Camera is positioned behind the ship, looking forward and slightly down.
-     *
-     * Returns null if the point is behind the camera.
-     */
-    private fun project(worldX: Float, worldY: Float, worldZ: Float, shipX: Float): Pair<Float, Float>? {
-        // Translate relative to camera position (camera follows ship on X)
-        val relX = worldX - shipX + camDistance
-        val relY = worldY
-        val relZ = worldZ
-
-        // Rotate around X axis (pitch the camera down)
-        val cosP = cos(camPitch)
-        val sinP = sin(camPitch)
-        val ry = relY * cosP - camHeight * cosP + relZ * sinP + camHeight
-        val rz = -relY * sinP + camHeight * sinP + relZ * cosP
-
-        // Perspective divide (camera looks along +X after rotation)
-        val depth = relX
-        if (depth < 0.1f) return null
-
-        val scale = fov / depth
-        val sx = screenW / 2f + (screenW * 0.15f - 0f) * 0f // unused
-        val screenX = screenW / 2f + relZ * scale  // Z maps to screen X
-        val screenY = screenH / 2f - (worldY + camHeight * 0f) * 0f // unused
-
-        // Recalculate properly:
-        // After camera translation, relX is depth (into screen)
-        // relZ maps to horizontal screen position
-        // relY (modified by pitch) maps to vertical screen position
-        val projX = screenW / 2f + relZ * scale
-        val projY = screenH / 2f - ry * scale
-
-        return Pair(projX, projY)
-    }
-
-    /**
-     * Simplified projection: camera behind ship looking forward (+X).
-     * Pitch applied so we see the ground plane receding into distance.
+     * Top-down orthographic-ish projection.
+     * Camera looks straight down at the XZ plane.
+     * World X (toward Mars) maps to screen Y (up = forward).
+     * World Z (left/right) maps to screen X (right = +Z).
+     * Camera smoothly follows the ship.
      */
     private fun projectPoint(wx: Float, wy: Float, wz: Float, camX: Float): FloatArray? {
-        // Relative to camera
-        var dx = wx - camX
-        val dy = wy - camHeight
-        val dz = wz
+        val dx = wx - camFollowX
+        val dz = wz - camFollowZ
 
-        if (dx < 0.5f) return null
+        // Perspective scaling based on height
+        val scale = fov / camHeight
 
-        // Apply pitch: rotate around the horizontal axis
-        // This tilts the view so distant objects appear higher on screen
-        val cosP = cos(camPitch)
-        val sinP = sin(camPitch)
-        val ry = dy * cosP - dz * sinP  // new Y after pitch
-        val rz = dy * sinP + dz * cosP  // new Z after pitch
+        // Screen X = centered + Z offset
+        val sx = screenW / 2f + dz * scale
+        // Screen Y = centered - X offset (forward = up on screen)
+        // Also add small Y offset for objects above the plane (for 3D feel)
+        val sy = screenH / 2f - dx * scale - wy * scale * 0.3f
 
-        val scale = fov / dx
+        val depth = dx // for fade/sorting
 
-        val sx = screenW / 2f + rz * scale
-        val sy = screenH / 2f - ry * scale
-
-        return floatArrayOf(sx, sy, dx) // return depth for sorting/scaling
+        return floatArrayOf(sx, sy, depth)
     }
 
     fun setScreenSize(w: Float, h: Float) {
@@ -134,7 +95,13 @@ class Canvas3DRenderer {
             null, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, screenW, screenH, bgPaint)
 
-        val camX = engine.shipPos.x - camDistance
+        // Smooth camera follow — center the ship on screen with slight forward bias
+        val targetCamX = engine.shipPos.x + 3f  // look slightly ahead
+        val targetCamZ = engine.shipPos.z * 0.5f
+        camFollowX += (targetCamX - camFollowX) * minOf(1f, 3f * dt)
+        camFollowZ += (targetCamZ - camFollowZ) * minOf(1f, 3f * dt)
+
+        val camX = camFollowX // not used by projectPoint anymore, but keep for API compat
 
         // === Stars ===
         for (s in engine.stars) {
@@ -214,7 +181,8 @@ class Canvas3DRenderer {
     private fun drawPlanet(canvas: Canvas, p: GameEngine3D.Planet, camX: Float) {
         val proj = projectPoint(p.pos.x, p.pos.y, p.pos.z, camX) ?: return
         val sx = proj[0]; val sy = proj[1]; val depth = proj[2]
-        val screenRadius = p.radius * fov / depth
+        val scale = fov / camHeight
+        val screenRadius = p.radius * scale
 
         if (screenRadius < 1f) return
 
@@ -256,7 +224,8 @@ class Canvas3DRenderer {
     private fun drawAsteroid(canvas: Canvas, a: GameEngine3D.Asteroid, camX: Float) {
         val proj = projectPoint(a.pos.x, a.pos.y, a.pos.z, camX) ?: return
         val sx = proj[0]; val sy = proj[1]; val depth = proj[2]
-        val screenRadius = a.radius * fov / depth
+        val scale = fov / camHeight
+        val screenRadius = a.radius * scale
 
         if (screenRadius < 0.5f) return
 
@@ -273,7 +242,8 @@ class Canvas3DRenderer {
         val bob = sin(fp.bobPhase) * 0.3f
         val proj = projectPoint(fp.pos.x, bob, fp.pos.z, camX) ?: return
         val sx = proj[0]; val sy = proj[1]; val depth = proj[2]
-        val screenRadius = 0.5f * fov / depth
+        val scale = fov / camHeight
+        val screenRadius = 0.5f * scale
 
         if (screenRadius < 1f) return
 
@@ -295,15 +265,27 @@ class Canvas3DRenderer {
     private fun drawRocket(canvas: Canvas, engine: GameEngine3D, camX: Float) {
         val proj = projectPoint(engine.shipPos.x, engine.shipPos.y, engine.shipPos.z, camX) ?: return
         val sx = proj[0]; val sy = proj[1]; val depth = proj[2]
-        val scale = fov / depth
+        val scale = fov / camHeight
 
         // Rocket body size in screen pixels
-        val bodyLen = 2.5f * scale
-        val bodyR = 0.5f * scale
+        val bodyLen = 3f * scale
+        val bodyR = 0.6f * scale
 
         canvas.save()
         canvas.translate(sx, sy)
-        canvas.rotate(Math.toDegrees(engine.shipRot.toDouble()).toFloat())
+        // In top-down view: shipRot is yaw where atan2(vx, vz)
+        // Forward (+X) should point UP on screen
+        // The world-to-screen mapping has +X = up, +Z = right
+        // So the screen angle should be: 90° - shipRot converted appropriately
+        // shipRot = atan2(vx, vz), where vx = forward, vz = right
+        // On screen, forward = up = -90° in canvas rotation (0° = right in canvas)
+        // Screen angle = atan2(vx_world, vz_world) converted to screen coords
+        // Since +Z = right on screen and +X = up on screen:
+        // screen angle from horizontal = atan2(vx, vz) but in canvas terms
+        val screenAngle = Math.toDegrees(
+            atan2(engine.shipVel.x.toDouble(), engine.shipVel.z.toDouble())
+        ).toFloat() - 90f
+        canvas.rotate(screenAngle)
 
         // Flame (when thrusting)
         if (engine.isThrusting && engine.fuel > 0f) {

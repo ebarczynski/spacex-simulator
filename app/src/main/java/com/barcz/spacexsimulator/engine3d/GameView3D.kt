@@ -71,14 +71,19 @@ class GameView3D(context: Context) : View(context) {
 
         renderer.setScreenSize(width.toFloat(), height.toFloat())
 
-        // Thrust from touch
+        // Thrust from touch — intuitive mapping:
+        // Drag UP on screen = thrust FORWARD (toward Mars, +X)
+        // Drag LEFT/RIGHT on screen = thrust LEFT/RIGHT (-Z / +Z)
         if (engine.state == GameEngine3D.GameState.PLAYING && touchActive) {
             val dx = touchCurX - touchStartX
             val dy = touchCurY - touchStartY
             val len = sqrt(dx * dx + dy * dy)
             if (len > 15f) {
-                val nx = (dx / len).coerceIn(-1f, 1f)
-                val nz = -(dy / len).coerceIn(-1f, 1f)
+                // Screen dy inverted: dragging up = negative dy on screen
+                // Forward = -dy (up) → +X thrust
+                // Right = +dx → +Z thrust
+                val nx = -(dy / len).coerceIn(-1f, 1f)  // up = forward
+                val nz = (dx / len).coerceIn(-1f, 1f)   // right = right
                 engine.setThrust(Vec3(nx, 0f, nz))
             } else {
                 engine.clearThrust()
