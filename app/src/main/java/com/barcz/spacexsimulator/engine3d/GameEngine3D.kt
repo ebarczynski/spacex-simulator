@@ -463,7 +463,7 @@ class GameEngine3D {
 
     fun isReadyToBabble(): Boolean {
         if (babbleTrigger <= 0f && state == GameState.PLAYING) {
-            babbleTrigger = 8f + rng.nextFloat() * 6f
+            babbleTrigger = 3f + rng.nextFloat() * 3f
             return true
         }
         return false

@@ -22,6 +22,7 @@ class GameView3D(context: Context) : View(context) {
     var onGameOver: ((GameEngine3D.GameState, Int) -> Unit)? = null
     var onHudUpdate: ((Float, Int, Float) -> Unit)? = null
     var onVoicePlaying: ((Boolean) -> Unit)? = null
+    var onCaptionChanged: ((String) -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var gameThread: Thread? = null
@@ -61,8 +62,14 @@ class GameView3D(context: Context) : View(context) {
 
     fun startGame() {
         engine.startGame()
-        voice.onPlayStart = { mainHandler.post { onVoicePlaying?.invoke(true) } }
-        voice.onPlayEnd = { mainHandler.post { onVoicePlaying?.invoke(false) } }
+        voice.onPlayStart = {
+            mainHandler.post { onVoicePlaying?.invoke(true) }
+            mainHandler.post { onCaptionChanged?.invoke(voice.currentCaption) }
+        }
+        voice.onPlayEnd = {
+            mainHandler.post { onVoicePlaying?.invoke(false) }
+            mainHandler.post { onCaptionChanged?.invoke("") }
+        }
         voice.playIntro()
     }
 

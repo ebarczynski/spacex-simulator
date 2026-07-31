@@ -1,7 +1,6 @@
 package com.barcz.spacexsimulator.engine3d
 
 import android.content.Context
-import android.content.res.AssetManager
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -9,7 +8,7 @@ import java.util.Random
 
 /**
  * Plays pre-generated Elon voice clips from assets.
- * Clips are 8-13 second MP3 files generated with edge-tts.
+ * Prioritizes the "Mars I come" clip — it's the signature line.
  */
 class VoiceManager(private val context: Context) {
 
@@ -23,13 +22,41 @@ class VoiceManager(private val context: Context) {
         "babble_9", "babble_10", "babble_11", "babble_12"
     )
 
+    // Caption for each clip — shown in the speech bubble
+    private val captions = mapOf(
+        "intro" to "Welcome to SpaceX Simulator! I am Elon, your puppet captain! Today we go to Mars!",
+        "babble_1" to "MARS! I COOOME for you! The red planet is my dream!",
+        "babble_2" to "Look at those gravity wells! The planets pull us in!",
+        "babble_3" to "We're making life multi-planetary, baby!",
+        "babble_4" to "Steer around the asteroids! Don't explode!",
+        "babble_5" to "I'd like to die on Mars! Just not on impact!",
+        "babble_6" to "Gravity bends spacetime itself! Einstein would be proud!",
+        "babble_7" to "Grab the fuel pods! Or we float in the void forever!",
+        "babble_8" to "Rocket go brrr! That's the technical term!",
+        "babble_9" to "Mars is minus sixty degrees! We'll nuke it warm!",
+        "babble_10" to "Every asteroid dodged = one step to Mars!",
+        "babble_11" to "Look at the vector field! Gravity is beautiful!",
+        "babble_12" to "I tweet at 3am about Mars, cybertrucks, and dogecoin!",
+        "win_1" to "MARS! We made it! I am a Martian now!",
+        "win_2" to "Multi-planetary life achieved! Greatest day!",
+        "crash_1" to "Rapid unscheduled disassembly! But we learn!",
+        "crash_2" to "Boom! But the footage looks amazing on the internet!",
+        "crash_3" to "We crashed! If you're not crashing you're not innovating!",
+        "fuel_1" to "Out of fuel! Should have charged at a Supercharger!",
+        "fuel_2" to "Fuel depleted! Mars will have to wait!"
+    )
+
     private val winClips = listOf("win_1", "win_2")
     private val crashClips = listOf("crash_1", "crash_2", "crash_3")
     private val fuelClips = listOf("fuel_1", "fuel_2")
 
     private var lastBabbleIdx = -1
 
-    /** Called when a clip starts playing — used to animate the puppet mouth */
+    /** Current caption — the speech bubble shows this */
+    @Volatile var currentCaption: String = ""
+        private set
+
+    /** Called when a clip starts playing */
     var onPlayStart: (() -> Unit)? = null
     var onPlayEnd: (() -> Unit)? = null
 
@@ -38,12 +65,18 @@ class VoiceManager(private val context: Context) {
     }
 
     fun playRandomBabble() {
-        var idx = rng.nextInt(babbleClips.size)
-        while (idx == lastBabbleIdx && babbleClips.size > 1) {
-            idx = rng.nextInt(babbleClips.size)
+        // 50% chance to play "Mars I come" — it's the signature line
+        val name = if (rng.nextFloat() < 0.5f) {
+            "babble_1"
+        } else {
+            var idx = rng.nextInt(babbleClips.size)
+            while (idx == lastBabbleIdx && babbleClips.size > 1) {
+                idx = rng.nextInt(babbleClips.size)
+            }
+            lastBabbleIdx = idx
+            babbleClips[idx]
         }
-        lastBabbleIdx = idx
-        play(babbleClips[idx])
+        play(name)
     }
 
     fun playWin() {
@@ -61,6 +94,7 @@ class VoiceManager(private val context: Context) {
     private fun play(name: String) {
         try {
             mediaPlayer?.release()
+            currentCaption = captions[name] ?: ""
             mediaPlayer = MediaPlayer().apply {
                 val afd = context.assets.openFd("voice/$name.mp3")
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
@@ -76,7 +110,7 @@ class VoiceManager(private val context: Context) {
                 prepareAsync()
             }
         } catch (e: Exception) {
-            // Silently skip if clip not available
+            // Silently skip
         }
     }
 
@@ -86,6 +120,7 @@ class VoiceManager(private val context: Context) {
             it.release()
         }
         mediaPlayer = null
+        currentCaption = ""
     }
 
     fun release() {
