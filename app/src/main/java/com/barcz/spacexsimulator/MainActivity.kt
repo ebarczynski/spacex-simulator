@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.barcz.spacexsimulator.engine3d.GameView3D
-import kotlinx.coroutines.delay
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -44,8 +43,8 @@ fun SpaceXGame3DApp() {
 
     val gameViewRef = remember { mutableStateOf<GameView3D?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // 3D Game View
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF050518))) {
+        // 3D Game View (Canvas-based — no OpenGL/SurfaceView)
         AndroidView(
             factory = { ctx ->
                 GameView3D(ctx).also { gv ->
@@ -127,31 +126,19 @@ fun SpaceXGame3DApp() {
 
 @Composable
 fun ElonHeadOverlay(isTalking: Boolean) {
-    // Animate the puppet mouth with an infinite transition
     val mouthAnim = rememberInfiniteTransition(label = "mouth")
     val mouthOpen by mouthAnim.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(150, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(150), repeatMode = RepeatMode.Reverse),
         label = "mouthOpen"
     )
     val headBob by mouthAnim.animateFloat(
-        initialValue = -4f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(300, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        initialValue = -4f, targetValue = 4f,
+        animationSpec = infiniteRepeatable(animation = tween(300), repeatMode = RepeatMode.Reverse),
         label = "headBob"
     )
 
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-    ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
         val scale = size.minDimension / 600f
         val cx = size.width * 0.13f
         val cy = size.height * 0.75f + (if (isTalking) headBob else 0f)
@@ -167,92 +154,50 @@ fun HudOverlay(fuel: Float, score: Int, progress: Float) {
         val w = size.width
         val padding = 24f
 
-        // Fuel bar (top-left)
-        val fbX = padding
-        val fbY = padding
-        val fbW = w * 0.25f
-        val fbH = 16f
-        drawRect(Color(0x33FFFFFF), topLeft = Offset(fbX, fbY), size = androidx.compose.ui.geometry.Size(fbW, fbH))
+        // Fuel bar
+        val fbX = padding; val fbY = padding
+        val fbW = w * 0.25f; val fbH = 16f
+        drawRect(Color(0x33FFFFFF), Offset(fbX, fbY), androidx.compose.ui.geometry.Size(fbW, fbH))
         val fuelColor = if (fuel < 30f) Color(0xFFEF5350) else Color(0xFFFFEB3B)
-        drawRect(fuelColor, topLeft = Offset(fbX, fbY), size = androidx.compose.ui.geometry.Size(fbW * (fuel / 100f), fbH))
-        // Fuel label
+        drawRect(fuelColor, Offset(fbX, fbY), androidx.compose.ui.geometry.Size(fbW * (fuel / 100f), fbH))
+
         drawIntoCanvas { c ->
-            c.nativeCanvas.drawText(
-                "FUEL ${(fuel).toInt()}%",
-                fbX,
-                fbY + fbH + 28f,
-                android.graphics.Paint().apply {
-                    color = android.graphics.Color.WHITE
-                    textSize = 28f
-                    isAntiAlias = true
-                }
-            )
-
-            // Score (top-right)
-            c.nativeCanvas.drawText(
-                "SCORE $score",
-                w - padding,
-                padding + 28f,
-                android.graphics.Paint().apply {
-                    color = android.graphics.Color.WHITE
-                    textSize = 36f
-                    isAntiAlias = true
-                    textAlign = android.graphics.Paint.Align.RIGHT
-                    isFakeBoldText = true
-                }
-            )
+            c.nativeCanvas.drawText("FUEL ${fuel.toInt()}%", fbX, fbY + fbH + 28f,
+                android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 28f; isAntiAlias = true })
+            c.nativeCanvas.drawText("SCORE $score", w - padding, padding + 28f,
+                android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 36f; isAntiAlias = true; textAlign = android.graphics.Paint.Align.RIGHT; isFakeBoldText = true })
         }
 
-        // Progress bar (top-center)
-        val pbCx = w / 2f
-        val pbY = padding + 8f
-        val pbW = w * 0.35f
+        // Progress bar
+        val pbCx = w / 2f; val pbY = padding + 8f; val pbW = w * 0.35f
         drawLine(Color(0x44FFFFFF), Offset(pbCx - pbW / 2, pbY), Offset(pbCx + pbW / 2, pbY), strokeWidth = 8f)
-        val pColor = when {
-            progress > 0.9f -> Color(0xFF4CAF50)
-            progress > 0.5f -> Color(0xFFFFEB3B)
-            else -> Color(0xFFFF5722)
-        }
+        val pColor = when { progress > 0.9f -> Color(0xFF4CAF50); progress > 0.5f -> Color(0xFFFFEB3B); else -> Color(0xFFFF5722) }
         drawLine(pColor, Offset(pbCx - pbW / 2, pbY), Offset(pbCx - pbW / 2 + pbW * progress, pbY), strokeWidth = 8f)
-        // Earth marker
-        drawCircle(Color(0xFF2196F3), radius = 7f, center = Offset(pbCx - pbW / 2, pbY))
-        // Mars marker
-        drawCircle(Color(0xFFE65100), radius = 7f, center = Offset(pbCx + pbW / 2, pbY))
-        // Ship marker
-        drawCircle(Color.White, radius = 5f, center = Offset(pbCx - pbW / 2 + pbW * progress, pbY))
+        drawCircle(Color(0xFF2196F3), 7f, Offset(pbCx - pbW / 2, pbY))
+        drawCircle(Color(0xFFE65100), 7f, Offset(pbCx + pbW / 2, pbY))
+        drawCircle(Color.White, 5f, Offset(pbCx - pbW / 2 + pbW * progress, pbY))
     }
 }
 
 @Composable
 fun MenuOverlay3D(onStart: () -> Unit) {
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xCC000000)),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xCC000000)), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("🚀 SPACEX SIMULATOR", fontSize = 42.sp, fontWeight = FontWeight.Black, color = Color.White)
             Text("3D EDITION", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF5722))
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                "Pilot your rocket from Earth to Mars across a 3D gravity field!\n" +
+                "Pilot your rocket from Earth to Mars!\n" +
                 "Planets pull your ship in with real gravitational physics.\n" +
-                "Watch the blue vector field arrows to see the gravity direction.\n" +
-                "Drag anywhere on screen to thrust your ship.\n" +
+                "Watch the blue vector field arrows to see gravity direction.\n" +
+                "Drag anywhere on screen to thrust.\n" +
                 "Collect ⛽ fuel pods. Avoid asteroids and planets.\n" +
                 "Listen to Elon babble about Mars!",
                 fontSize = 16.sp, color = Color(0xCCFFFFFF), textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
+                modifier = Modifier.padding(horizontal = 24.dp))
             Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = onStart,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(width = 260.dp, height = 56.dp)
-            ) {
+            Button(onClick = onStart, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.size(width = 260.dp, height = 56.dp)) {
                 Text("LAUNCH TO MARS", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         }
@@ -260,72 +205,40 @@ fun MenuOverlay3D(onStart: () -> Unit) {
 }
 
 @Composable
-fun GameOverOverlay3D(
-    title: String,
-    subtitle: String,
-    isWin: Boolean,
-    onRestart: () -> Unit
-) {
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xCC000000)),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(title, fontSize = 36.sp, fontWeight = FontWeight.Black,
-                color = if (isWin) Color(0xFF4CAF50) else Color(0xFFEF5350))
+fun GameOverOverlay3D(title: String, subtitle: String, isWin: Boolean, onRestart: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xCC000000)), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(title, fontSize = 36.sp, fontWeight = FontWeight.Black, color = if (isWin) Color(0xFF4CAF50) else Color(0xFFEF5350))
             Text(subtitle, fontSize = 18.sp, color = Color.White, textAlign = TextAlign.Center)
-            Button(
-                onClick = onRestart,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(width = 260.dp, height = 56.dp)
-            ) {
+            Button(onClick = onRestart, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.size(width = 260.dp, height = 56.dp)) {
                 Text("TRY AGAIN", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
-/**
- * Draws the Elon puppet head using Compose Canvas (via nativeCanvas).
- */
-private fun drawElonPuppet(
-    canvas: android.graphics.Canvas,
-    cx: Float, cy: Float, scale: Float,
-    isTalking: Boolean, mouthOpen: Float
-) {
+private fun drawElonPuppet(canvas: android.graphics.Canvas, cx: Float, cy: Float, scale: Float, isTalking: Boolean, mouthOpen: Float) {
     canvas.save()
     canvas.translate(cx, cy)
     canvas.scale(scale, scale)
 
-    // Puppet strings
-    val stringPaint = android.graphics.Paint().apply {
-        color = 0x66FFFFFF; isAntiAlias = true; strokeWidth = 1f
-    }
+    val stringPaint = android.graphics.Paint().apply { color = 0x66FFFFFF; isAntiAlias = true; strokeWidth = 1f }
     canvas.drawLine(-25f, -50f, -25f, -150f, stringPaint)
     canvas.drawLine(25f, -50f, 25f, -150f, stringPaint)
     canvas.drawLine(0f, -55f, 0f, -150f, stringPaint)
 
-    // Head
     val skinPaint = android.graphics.Paint().apply { color = 0xFFF5DEB3.toInt(); isAntiAlias = true }
     canvas.drawOval(android.graphics.RectF(-30f, -55f, 30f, 40f), skinPaint)
 
-    // Hair
     val hairPaint = android.graphics.Paint().apply { color = 0xFF3E2723.toInt(); isAntiAlias = true }
     val hairPath = android.graphics.Path().apply {
-        moveTo(-28f, -25f)
-        cubicTo(-32f, -55f, -18f, -65f, 0f, -62f)
+        moveTo(-28f, -25f); cubicTo(-32f, -55f, -18f, -65f, 0f, -62f)
         cubicTo(18f, -65f, 32f, -55f, 28f, -25f)
-        cubicTo(22f, -32f, 10f, -28f, 0f, -32f)
-        cubicTo(-10f, -30f, -20f, -34f, -28f, -30f)
-        close()
+        cubicTo(22f, -32f, 10f, -28f, 0f, -32f); cubicTo(-10f, -30f, -20f, -34f, -28f, -30f); close()
     }
     canvas.drawPath(hairPath, hairPaint)
 
-    // Eyes
     val eyeWhite = android.graphics.Paint().apply { color = android.graphics.Color.WHITE; isAntiAlias = true }
     val iris = android.graphics.Paint().apply { color = 0xFF4A6FA5.toInt(); isAntiAlias = true }
     val pupil = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; isAntiAlias = true }
@@ -336,43 +249,28 @@ private fun drawElonPuppet(
         canvas.drawCircle(ex + 1f, -5f, 0.8f, eyeWhite)
     }
 
-    // Eyebrows
     val browPaint = android.graphics.Paint().apply { color = 0xFF3E2723.toInt(); strokeWidth = 3f; isAntiAlias = true; style = android.graphics.Paint.Style.STROKE }
     canvas.drawLine(-20f, -20f, -6f, -22f, browPaint)
     canvas.drawLine(6f, -22f, 20f, -20f, browPaint)
 
-    // Nose
     val nosePaint = android.graphics.Paint().apply { color = 0xFFE0B080.toInt(); isAntiAlias = true }
-    val nosePath = android.graphics.Path().apply {
-        moveTo(-2f, -3f); lineTo(2f, -3f); lineTo(4f, 10f); quadTo(0f, 13f, -4f, 10f); close()
-    }
+    val nosePath = android.graphics.Path().apply { moveTo(-2f, -3f); lineTo(2f, -3f); lineTo(4f, 10f); quadTo(0f, 13f, -4f, 10f); close() }
     canvas.drawPath(nosePath, nosePaint)
 
-    // Mouth — animated when talking
-    val mouthCY = 22f
-    val mouthW = 16f
+    val mouthCY = 22f; val mouthW = 16f
     if (isTalking && mouthOpen > 0.1f) {
         val mh = 6f + mouthOpen * 14f
-        val mouthPaint = android.graphics.Paint().apply { color = 0xFF5D1A1A.toInt(); isAntiAlias = true }
-        canvas.drawOval(android.graphics.RectF(-mouthW / 2, mouthCY - mh / 2, mouthW / 2, mouthCY + mh / 2), mouthPaint)
-        // Teeth
-        val teeth = android.graphics.Paint().apply { color = 0xFFFFF8E1.toInt(); isAntiAlias = true }
-        canvas.drawRect(android.graphics.RectF(-mouthW / 2 + 1, mouthCY - mh / 2 + 1, mouthW / 2 - 1, mouthCY - mh / 2 + 5f), teeth)
+        canvas.drawOval(android.graphics.RectF(-mouthW / 2, mouthCY - mh / 2, mouthW / 2, mouthCY + mh / 2),
+            android.graphics.Paint().apply { color = 0xFF5D1A1A.toInt(); isAntiAlias = true })
+        canvas.drawRect(android.graphics.RectF(-mouthW / 2 + 1, mouthCY - mh / 2 + 1, mouthW / 2 - 1, mouthCY - mh / 2 + 5f),
+            android.graphics.Paint().apply { color = 0xFFFFF8E1.toInt(); isAntiAlias = true })
     } else {
-        // Smirk
-        val smirk = android.graphics.Path().apply {
-            moveTo(-mouthW / 2, mouthCY)
-            quadTo(0f, mouthCY + 3f, mouthW / 2, mouthCY - 1f)
-        }
-        val mouthPaint = android.graphics.Paint().apply { color = 0xFFB71C1C.toInt(); strokeWidth = 2.5f; isAntiAlias = true; style = android.graphics.Paint.Style.STROKE }
-        canvas.drawPath(smirk, mouthPaint)
+        val smirk = android.graphics.Path().apply { moveTo(-mouthW / 2, mouthCY); quadTo(0f, mouthCY + 3f, mouthW / 2, mouthCY - 1f) }
+        canvas.drawPath(smirk, android.graphics.Paint().apply { color = 0xFFB71C1C.toInt(); strokeWidth = 2.5f; isAntiAlias = true; style = android.graphics.Paint.Style.STROKE })
     }
 
-    // Puppet cross bar
     val barPaint = android.graphics.Paint().apply { color = 0xFF8D6E63.toInt(); isAntiAlias = true }
     canvas.drawRect(android.graphics.RectF(-45f, -153f, 45f, -147f), barPaint)
-
-    // Cheeks
     val cheekPaint = android.graphics.Paint().apply { color = 0x33E91E63; isAntiAlias = true }
     canvas.drawCircle(-18f, 5f, 7f, cheekPaint)
     canvas.drawCircle(18f, 5f, 7f, cheekPaint)
