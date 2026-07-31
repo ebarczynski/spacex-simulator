@@ -3,6 +3,8 @@ package com.barcz.spacexsimulator.engine3d
 import android.content.Context
 import android.content.res.AssetManager
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import java.util.Random
 
 /**
@@ -13,6 +15,7 @@ class VoiceManager(private val context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
     private val rng = Random()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val babbleClips = listOf(
         "babble_1", "babble_2", "babble_3", "babble_4",
@@ -64,10 +67,10 @@ class VoiceManager(private val context: Context) {
                 afd.close()
                 setOnPreparedListener { mp ->
                     mp.start()
-                    onPlayStart?.invoke()
+                    mainHandler.post { onPlayStart?.invoke() }
                 }
                 setOnCompletionListener { mp ->
-                    onPlayEnd?.invoke()
+                    mainHandler.post { onPlayEnd?.invoke() }
                     mp.release()
                 }
                 prepareAsync()

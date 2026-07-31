@@ -2,10 +2,11 @@ package com.barcz.spacexsimulator.engine3d
 
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /**
@@ -21,6 +22,8 @@ class GameView3D(context: Context) : GLSurfaceView(context) {
     var onGameOver: ((GameEngine3D.GameState, Int) -> Unit)? = null
     var onHudUpdate: ((Float, Int, Float) -> Unit)? = null
     var onVoicePlaying: ((Boolean) -> Unit)? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     // Touch state
     private var touchActive = false
@@ -96,7 +99,9 @@ class GameView3D(context: Context) : GLSurfaceView(context) {
                 GameEngine3D.GameState.LOST_FUEL -> voice.playFuel()
                 else -> {}
             }
-            onGameOver?.invoke(engine.state, engine.score)
+            val finalState = engine.state
+            val finalScore = engine.score
+            mainHandler.post { onGameOver?.invoke(finalState, finalScore) }
         }
 
         // Random babble during play
@@ -104,9 +109,16 @@ class GameView3D(context: Context) : GLSurfaceView(context) {
             voice.playRandomBabble()
         }
 
-        // HUD update callback
-        onHudUpdate?.invoke(engine.fuel, engine.score, engine.progress())
+        // HUD update callback (throttled to ~10fps to avoid Compose spam)
+        hudThrottle += dt
+        if (hudThrottle > 0.1f) {
+            hudThrottle = 0f
+            val f = engine.fuel; val s = engine.score; val p = engine.progress()
+            mainHandler.post { onHudUpdate?.invoke(f, s, p) }
+        }
     }
+
+    private var hudThrottle = 0f
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {

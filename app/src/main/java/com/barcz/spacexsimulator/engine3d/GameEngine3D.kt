@@ -19,7 +19,7 @@ class GameEngine3D {
         private set
 
     // Ship
-    var shipPos = Vec3(-15f, 0f, 0f)
+    var shipPos = Vec3(-14f, 0f, 0f)
         private set
     var shipVel = Vec3(0f, 0f, 0f)
         private set
@@ -27,9 +27,9 @@ class GameEngine3D {
         private set
 
     // Camera (third-person follow)
-    var camPos = Vec3(-20f, 12f, 8f)
+    var camPos = Vec3(-18f, 12f, 10f)
         private set
-    var camLook = Vec3(-15f, 0f, 0f)
+    var camLook = Vec3(-14f, 0f, 0f)
         private set
 
     var fuel = 100f
@@ -81,8 +81,8 @@ class GameEngine3D {
     private var elapsed = 0f
     private var asteroidTimer = 0f
     private var fuelTimer = 0f
-    private var distanceStart = 0f
-    private var distanceTotal = 0f
+    private var distanceStart = -14f
+    private var distanceTotal = 34f // -14 to 20
 
     // Thrust input
     var thrustDir = Vec3(0f, 0f, 0f)
@@ -100,6 +100,8 @@ class GameEngine3D {
 
     init {
         generateStars()
+        setupPlanets()
+        generateFieldSamples()
     }
 
     private fun generateStars() {
@@ -121,8 +123,9 @@ class GameEngine3D {
 
     fun startGame() {
         state = GameState.PLAYING
-        shipPos = Vec3(-18f, 0f, 0f)
-        shipVel = Vec3(5f, 0f, 0f)
+        // Ship starts well clear of Earth (Earth is at -20 with radius 2.5)
+        shipPos = Vec3(-14f, 0f, 0f)
+        shipVel = Vec3(3f, 0f, 0f)
         shipRot = 0f
         fuel = 100f
         score = 0
@@ -136,6 +139,10 @@ class GameEngine3D {
         setupPlanets()
         distanceStart = shipPos.x
         distanceTotal = planets.find { it.isGoal }!!.pos.x - distanceStart
+
+        // Set camera to immediately see the ship and the path ahead
+        camPos = Vec3(shipPos.x - 4f, 12f, 10f)
+        camLook = Vec3(shipPos.x + 5f, 0f, shipPos.z)
 
         generateFieldSamples()
         babbleTrigger = 2f
