@@ -274,6 +274,8 @@ class Renderer3D {
         Matrix.translateM(modelMatrix, 0, engine.shipPos.x, engine.shipPos.y, engine.shipPos.z)
         // Rotate to face velocity direction (yaw)
         Matrix.rotateM(modelMatrix, 0, engine.shipRot * 180f / Math.PI.toFloat(), 0f, 1f, 0f)
+        // Scale up for visibility
+        Matrix.scaleM(modelMatrix, 0, 1.5f, 1.5f, 1.5f)
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
         GLES20.glUniformMatrix4fv(litShader.uniform("uMVPMatrix"), 1, false, mvpMatrix, 0)

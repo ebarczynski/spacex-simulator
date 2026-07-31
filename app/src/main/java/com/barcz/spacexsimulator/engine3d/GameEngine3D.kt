@@ -26,10 +26,10 @@ class GameEngine3D {
     var shipRot = 0f // yaw angle (radians)
         private set
 
-    // Camera (third-person follow)
-    var camPos = Vec3(-18f, 12f, 10f)
+    // Camera (third-person follow — behind and above ship)
+    var camPos = Vec3(-22f, 5f, 0f)
         private set
-    var camLook = Vec3(-14f, 0f, 0f)
+    var camLook = Vec3(-8f, 0f, 0f)
         private set
 
     var fuel = 100f
@@ -140,9 +140,9 @@ class GameEngine3D {
         distanceStart = shipPos.x
         distanceTotal = planets.find { it.isGoal }!!.pos.x - distanceStart
 
-        // Set camera to immediately see the ship and the path ahead
-        camPos = Vec3(shipPos.x - 4f, 12f, 10f)
-        camLook = Vec3(shipPos.x + 5f, 0f, shipPos.z)
+        // Set camera directly behind ship, looking toward Mars
+        camPos = Vec3(shipPos.x - 8f, 5f, 0f)
+        camLook = Vec3(shipPos.x + 6f, 0f, 0f)
 
         generateFieldSamples()
         babbleTrigger = 2f
@@ -361,14 +361,16 @@ class GameEngine3D {
             }
         }
 
-        // --- Camera (smooth follow) ---
+        // --- Camera (chase cam — directly behind ship, looking toward Mars) ---
+        // Camera sits behind the ship on the -X side, elevated, looking forward
         val camTarget = Vec3(
-            shipPos.x - shipVel.x * 0.5f - 4f,
-            10f,
-            shipPos.z - shipVel.z * 0.5f + 6f
+            shipPos.x - 8f,   // behind the ship
+            5f,               // elevated above the plane
+            shipPos.z * 0.3f  // slight Z follow but mostly behind
         )
-        camPos = camPos.lerp(camTarget, 2f * dt)
-        camLook = camLook.lerp(shipPos + shipVel * 0.3f, 3f * dt)
+        camPos = camPos.lerp(camTarget, 3f * dt)
+        // Look at a point ahead of the ship toward Mars
+        camLook = camLook.lerp(Vec3(shipPos.x + 6f, 0f, shipPos.z * 0.5f), 4f * dt)
 
         // Score
         score += (dt * 20f).toInt()

@@ -34,11 +34,16 @@ class GameView3D(context: Context) : GLSurfaceView(context) {
 
     init {
         setEGLContextClientVersion(2)
-        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        // Don't use explicit config chooser — let the system pick defaults
+        // This avoids config-matching issues on some devices
 
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-                renderer.onSurfaceCreated()
+                try {
+                    renderer.onSurfaceCreated()
+                } catch (e: Exception) {
+                    android.util.Log.e("GameView3D", "onSurfaceCreated FAILED", e)
+                }
             }
 
             override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -53,7 +58,11 @@ class GameView3D(context: Context) : GLSurfaceView(context) {
                     d
                 }
                 updateGame(dt)
-                renderer.drawFrame(engine, dt)
+                try {
+                    renderer.drawFrame(engine, dt)
+                } catch (e: Exception) {
+                    android.util.Log.e("GameView3D", "drawFrame FAILED", e)
+                }
             }
         })
 
