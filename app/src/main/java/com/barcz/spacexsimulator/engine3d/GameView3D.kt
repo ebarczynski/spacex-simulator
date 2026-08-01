@@ -64,6 +64,11 @@ class GameView3D(context: Context) : View(context) {
             mainHandler.post { onCaptionChanged?.invoke("") }
         }
         voice.playIntro()
+        voice.startMusic()
+    }
+
+    fun setVehicle(isCybertruck: Boolean) {
+        engine.setVehicle(isCybertruck)
     }
 
     private fun updateGame(dt: Float) {

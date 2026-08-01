@@ -1,6 +1,7 @@
 package com.barcz.spacexsimulator.engine3d
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -8,16 +9,14 @@ import java.util.LinkedList
 import java.util.Random
 
 /**
- * Racing voice system with QUEUE — clips never interrupt each other.
- * High-priority events (CRASH, WIN, OUT_OF_FUEL) clear the queue and play immediately.
+ * Racing voice system with QUEUE + background music.
  */
 class VoiceManager(private val context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
+    private var musicPlayer: MediaPlayer? = null
     private val rng = Random()
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    /** Queue of clips to play sequentially */
     private val queue = LinkedList<String>()
 
     private val babbleClips = listOf(
@@ -30,7 +29,7 @@ class VoiceManager(private val context: Context) {
 
     private val captions = mapOf(
         "intro" to "Welcome to Mars Grand Prix!",
-        "countdown_go" to "GO! GO! GO!",
+        "countdown_go" to "GO! Full throttle!",
         "babble_mars_come" to "MARS! I COOOME for you!",
         "babble_gravity_explain" to "F = GM/r² — Newton's law!",
         "babble_tsiolkovsky" to "Δv = ve × ln(m₀/mₑ)",
@@ -54,27 +53,24 @@ class VoiceManager(private val context: Context) {
         "out_of_fuel" to "Out of fuel! Tsiolkovsky wins again!",
         "win" to "MARS REACHED! Multi-planetary!",
         "event_investors" to "INVESTOR CALL! Sound professional!",
-        "event_taco" to "First thing on Mars: a taco stand!"
+        "event_taco" to "First thing on Mars: a taco stand!",
+        "event_dogecoin" to "To the moon! Wrong moon! DOGE!",
+        "event_neuralink" to "Neuralink in my brain — think rocket to Mars!"
     )
 
     @Volatile private var _caption: String = ""
     val currentCaption: String get() = _caption
-
     @Volatile private var _playing: Boolean = false
     val isPlaying: Boolean get() = _playing
+    @Volatile private var _musicPlaying: Boolean = false
+    val isMusicPlaying: Boolean get() = _musicPlaying
 
     var onPlayStart: (() -> Unit)? = null
     var onPlayEnd: (() -> Unit)? = null
 
-    fun playIntro() {
-        enqueue("intro")
-    }
+    fun playIntro() { enqueue("intro") }
+    fun playRandomBabble() { enqueue(babbleClips[rng.nextInt(babbleClips.size)]) }
 
-    fun playRandomBabble() {
-        enqueue(babbleClips[rng.nextInt(babbleClips.size)])
-    }
-
-    /** Play event — queue normal events, interrupt for critical ones */
     fun playEvent(event: GameEngine3D.VoiceEvent) {
         when (event) {
             GameEngine3D.VoiceEvent.NONE -> {}
@@ -87,21 +83,43 @@ class VoiceManager(private val context: Context) {
             GameEngine3D.VoiceEvent.BABBLES -> playRandomBabble()
             GameEngine3D.VoiceEvent.EVENT_INVESTORS -> enqueue("event_investors")
             GameEngine3D.VoiceEvent.EVENT_TACO -> enqueue("event_taco")
-            // Critical — clear queue and play NOW
+            GameEngine3D.VoiceEvent.EVENT_DOGECOIN -> enqueue("event_dogecoin")
+            GameEngine3D.VoiceEvent.EVENT_NEURALINK -> enqueue("event_neuralink")
             GameEngine3D.VoiceEvent.CRASH -> playNow("crash")
             GameEngine3D.VoiceEvent.OUT_OF_FUEL -> playNow("out_of_fuel")
             GameEngine3D.VoiceEvent.WIN -> playNow("win")
-            GameEngine3D.VoiceEvent.LAP -> enqueue("win") // reuse
         }
     }
 
-    /** Add to queue — will play when current clip finishes */
+    // === BACKGROUND MUSIC ===
+    fun startMusic() {
+        try {
+            musicPlayer?.release()
+            musicPlayer = MediaPlayer().apply {
+                val afd = context.assets.openFd("music/coconuts_loop.mp3")
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                isLooping = true
+                setVolume(0.25f, 0.25f)  // quiet background
+                setOnPreparedListener { mp -> mp.start(); _musicPlaying = true }
+                setOnErrorListener { _, _, _ -> _musicPlaying = false; true }
+                prepareAsync()
+            }
+        } catch (e: Exception) { /* no music file yet */ }
+    }
+
+    fun stopMusic() {
+        try { musicPlayer?.let { if (it.isPlaying) it.stop() } } catch (_: Exception) {}
+        musicPlayer?.release()
+        musicPlayer = null
+        _musicPlaying = false
+    }
+
     private fun enqueue(name: String) {
         queue.add(name)
         if (!_playing) processQueue()
     }
 
-    /** Clear queue and play immediately */
     private fun playNow(name: String) {
         queue.clear()
         playClip(name)
@@ -109,8 +127,7 @@ class VoiceManager(private val context: Context) {
 
     private fun processQueue() {
         if (queue.isEmpty()) return
-        val name = queue.poll()
-        playClip(name)
+        playClip(queue.poll())
     }
 
     private fun playClip(name: String) {
@@ -127,25 +144,20 @@ class VoiceManager(private val context: Context) {
                     mainHandler.post { onPlayStart?.invoke() }
                 }
                 setOnCompletionListener { mp ->
-                    _playing = false
-                    _caption = ""
+                    _playing = false; _caption = ""
                     mainHandler.post { onPlayEnd?.invoke() }
                     mp.release()
-                    // Process next in queue
                     processQueue()
                 }
                 setOnErrorListener { mp, _, _ ->
-                    _playing = false
-                    _caption = ""
-                    mp.release()
-                    processQueue()
-                    true
+                    _playing = false; _caption = ""
+                    mp.release(); processQueue(); true
                 }
                 prepareAsync()
             }
         } catch (e: Exception) {
             _playing = false
-            processQueue() // skip and move on
+            processQueue()
         }
     }
 
@@ -154,11 +166,8 @@ class VoiceManager(private val context: Context) {
         try { mediaPlayer?.let { if (it.isPlaying) it.stop() } } catch (_: Exception) {}
         mediaPlayer?.release()
         mediaPlayer = null
-        _caption = ""
-        _playing = false
+        _caption = ""; _playing = false
     }
 
-    fun release() {
-        stop()
-    }
+    fun release() { stop(); stopMusic() }
 }
