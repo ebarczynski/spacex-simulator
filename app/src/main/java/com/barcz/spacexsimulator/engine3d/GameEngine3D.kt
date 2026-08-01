@@ -148,17 +148,32 @@ class GameEngine3D {
 
     private fun generateTrack() {
         obstacles.clear()
-        var pos = 300f
+        var pos = 400f
         while (pos < trackLength - 500f) {
-            val type = when ((rng.nextFloat() * 100).toInt()) {
-                in 0..44 -> Obstacle.Type.ASTEROID
-                in 45..64 -> Obstacle.Type.FUEL_POD
-                in 65..79 -> Obstacle.Type.BOOST_PAD
-                else -> Obstacle.Type.GRAVITY_WELL
+            // Generate a "wave" of 1-3 obstacles, but ALWAYS leave a dodgable gap
+            val waveSize = 1 + rng.nextInt(3)
+            // Pick lanes for this wave, guaranteeing at least one gap
+            // Track is -1 to 1. Divide into 3 lanes: left (-0.6), center (0), right (0.6)
+            val lanes = mutableListOf<Float>()
+            val availableLanes = mutableListOf(-0.6f, 0f, 0.6f)
+            for (i in 0 until minOf(waveSize, 2)) { // max 2 obstacles per wave = always a gap
+                if (availableLanes.isEmpty()) break
+                val laneIdx = rng.nextInt(availableLanes.size)
+                lanes.add(availableLanes.removeAt(laneIdx))
             }
-            val lane = (rng.nextFloat() * 2f - 1f) * 0.8f
-            obstacles.add(Obstacle(pos, lane, type, phase = rng.nextFloat() * 6.28f))
-            pos += 120f + rng.nextFloat() * 200f
+            for (lane in lanes) {
+                val typeRoll = rng.nextFloat()
+                val type = when {
+                    typeRoll < 0.35f -> Obstacle.Type.ASTEROID
+                    typeRoll < 0.55f -> Obstacle.Type.FUEL_POD
+                    typeRoll < 0.70f -> Obstacle.Type.BOOST_PAD
+                    else -> Obstacle.Type.GRAVITY_WELL
+                }
+                val laneJitter = lane + (rng.nextFloat() - 0.5f) * 0.1f
+                obstacles.add(Obstacle(pos, laneJitter, type, phase = rng.nextFloat() * 6.28f))
+            }
+            // Gap between waves — enough time to react at max speed
+            pos += 200f + rng.nextFloat() * 250f
         }
     }
 
@@ -289,9 +304,9 @@ class GameEngine3D {
                         }
                     }
                     Obstacle.Type.GRAVITY_WELL -> {
-                        // Gravity well pulls ship toward its lane
-                        if (dist < 100f) {
-                            val pull = (1f - dist / 100f) * 0.6f * dt
+                        // Gravity well gently pulls ship toward its lane — steerable
+                        if (dist < 120f) {
+                            val pull = (1f - dist / 120f) * 0.25f * dt
                             shipX += (obs.lane - shipX) * pull
                             if (lateralDist < 0.12f && dist < 30f) {
                                 obs.hit = true

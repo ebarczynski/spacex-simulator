@@ -202,14 +202,19 @@ class Canvas3DRenderer {
 
             when (obs.type) {
                 GameEngine3D.Obstacle.Type.ASTEROID -> {
-                    val r = 25f * proj[2]
-                    if (r < 0.5f) continue
-                    obstaclePaint.color = 0xFF8D6E63.toInt()
+                    val r = 40f * proj[2]
+                    if (r < 1f) continue
+                    // Brown rocky asteroid with shadow
+                    obstaclePaint.color = 0xFF6D4C41.toInt()
                     canvas.drawCircle(proj[0], proj[1] - r * 0.5f, r, obstaclePaint)
-                    // Crater
-                    if (r > 5f) {
-                        obstaclePaint.color = 0xFF5D4037.toInt()
-                        canvas.drawCircle(proj[0] - r * 0.3f, proj[1] - r * 0.7f, r * 0.2f, obstaclePaint)
+                    // Lighter top
+                    obstaclePaint.color = 0xFF8D6E63.toInt()
+                    canvas.drawCircle(proj[0] - r * 0.15f, proj[1] - r * 0.65f, r * 0.7f, obstaclePaint)
+                    // Crater details
+                    if (r > 6f) {
+                        obstaclePaint.color = 0xFF4E342E.toInt()
+                        canvas.drawCircle(proj[0] + r * 0.2f, proj[1] - r * 0.3f, r * 0.15f, obstaclePaint)
+                        canvas.drawCircle(proj[0] - r * 0.3f, proj[1] - r * 0.7f, r * 0.1f, obstaclePaint)
                     }
                 }
                 GameEngine3D.Obstacle.Type.FUEL_POD -> {
@@ -238,20 +243,46 @@ class Canvas3DRenderer {
                     canvas.drawPath(path, obstaclePaint)
                 }
                 GameEngine3D.Obstacle.Type.GRAVITY_WELL -> {
-                    val r = 30f * proj[2]
+                    val r = 50f * proj[2]
                     if (r < 1f) continue
-                    // Swirling purple vortex
+                    // BIG glowing purple vortex on the road surface
                     val rot = time * 3f + obs.phase
-                    obstaclePaint.color = 0x448800AA
-                    canvas.drawCircle(proj[0], proj[1] - r * 0.5f, r * 1.5f, obstaclePaint)
+                    val pulse = 0.85f + 0.15f * sin(time * 4f + obs.phase)
+
+                    // Outer glow — big and bright
+                    obstaclePaint.color = Color.argb(80, 170, 0, 255)
+                    canvas.drawCircle(proj[0], proj[1], r * 1.8f * pulse, obstaclePaint)
+                    obstaclePaint.color = Color.argb(120, 200, 50, 255)
+                    canvas.drawCircle(proj[0], proj[1], r * 1.3f * pulse, obstaclePaint)
+
+                    // Spiral arms (swirling)
                     obstaclePaint.style = Paint.Style.STROKE
-                    obstaclePaint.color = 0xFFAA00FF.toInt()
-                    obstaclePaint.strokeWidth = maxOf(1f, proj[2] * 3f)
-                    for (ring in 0..2) {
-                        val rr = r * (0.5f + ring * 0.3f) * (1f + sin(rot + ring) * 0.1f)
-                        canvas.drawCircle(proj[0], proj[1] - r * 0.5f, rr, obstaclePaint)
+                    obstaclePaint.color = 0xFFCC44FF.toInt()
+                    obstaclePaint.strokeWidth = maxOf(2f, proj[2] * 5f)
+                    obstaclePaint.alpha = 200
+                    for (ring in 0..3) {
+                        val rr = r * (0.3f + ring * 0.22f) * (1f + sin(rot + ring * 1.5f) * 0.12f)
+                        canvas.drawCircle(proj[0], proj[1], rr, obstaclePaint)
                     }
+
+                    // Bright center
                     obstaclePaint.style = Paint.Style.FILL
+                    obstaclePaint.color = Color.argb(200, 220, 100, 255)
+                    canvas.drawCircle(proj[0], proj[1], r * 0.2f * pulse, obstaclePaint)
+
+                    // Bright core
+                    obstaclePaint.color = 0xFFFFFFFF.toInt()
+                    canvas.drawCircle(proj[0], proj[1], r * 0.08f, obstaclePaint)
+
+                    // Warning label when close
+                    if (r > 20f) {
+                        val labelPaint2 = android.graphics.Paint().apply {
+                            color = 0xFFCC44FF.toInt(); textSize = 24f; textAlign = Paint.Align.CENTER
+                            isAntiAlias = true; isFakeBoldText = true
+                        }
+                        labelPaint2.setShadowLayer(6f, 0f, 0f, 0xFFCC44FF.toInt())
+                        canvas.drawText("GRAVITY WELL", proj[0], proj[1] + r * 1.5f, labelPaint2)
+                    }
                 }
             }
         }
