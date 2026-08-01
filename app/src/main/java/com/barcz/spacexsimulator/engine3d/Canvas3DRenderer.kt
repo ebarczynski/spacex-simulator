@@ -249,13 +249,65 @@ class Canvas3DRenderer {
                     val rot = time * 3f + obs.phase
                     val pulse = 0.85f + 0.15f * sin(time * 4f + obs.phase)
 
-                    // Outer glow — big and bright
+                    // === GRAVITY FIELD OF ACTION — vector arrows pointing inward ===
+                    // Draw arrows on a ring around the well showing pull direction
+                    val fieldR = r * 2.5f  // field radius
+                    if (fieldR > 5f) {
+                        val fieldAlpha = (60 + 100 * (1f - distAhead / 400f)).toInt().coerceIn(30, 160)
+                        val arrowPaint = Paint().apply {
+                            color = Color.argb(fieldAlpha, 180, 80, 255)
+                            isAntiAlias = true
+                            strokeWidth = maxOf(1f, proj[2] * 3f)
+                            style = Paint.Style.STROKE
+                        }
+                        val arrowFill = Paint().apply {
+                            color = Color.argb(fieldAlpha, 180, 80, 255)
+                            isAntiAlias = true
+                            style = Paint.Style.FILL
+                        }
+                        // Draw 8 arrows around the ring, pointing inward
+                        val numArrows = 8
+                        for (i in 0 until numArrows) {
+                            val angle = (i.toFloat() / numArrows) * 2f * Math.PI.toFloat() + rot * 0.3f
+                            // Arrow start (outer ring) — pointing toward center
+                            val startX = proj[0] + cos(angle) * fieldR
+                            val startY = proj[1] + sin(angle) * fieldR * 0.5f // flatten for road perspective
+                            // Arrow end (closer to center)
+                            val endX = proj[0] + cos(angle) * fieldR * 0.6f
+                            val endY = proj[1] + sin(angle) * fieldR * 0.3f
+
+                            canvas.drawLine(startX, startY, endX, endY, arrowPaint)
+
+                            // Arrowhead at end
+                            val arrowSize = maxOf(2f, proj[2] * 6f)
+                            val perpX = -sin(angle) * arrowSize
+                            val perpY = cos(angle) * arrowSize * 0.5f
+                            val arrowPath = Path().apply {
+                                moveTo(endX, endY)
+                                lineTo(endX - cos(angle) * arrowSize + perpX * 0.5f,
+                                       endY - sin(angle) * arrowSize * 0.5f + perpY * 0.5f)
+                                lineTo(endX - cos(angle) * arrowSize - perpX * 0.5f,
+                                       endY - sin(angle) * arrowSize * 0.5f - perpY * 0.5f)
+                                close()
+                            }
+                            canvas.drawPath(arrowPath, arrowFill)
+                        }
+
+                        // Faint field boundary ring
+                        arrowPaint.alpha = 40
+                        canvas.drawOval(android.graphics.RectF(
+                            proj[0] - fieldR, proj[1] - fieldR * 0.5f,
+                            proj[0] + fieldR, proj[1] + fieldR * 0.5f), arrowPaint)
+                    }
+
+                    // === The well itself ===
+                    // Outer glow
                     obstaclePaint.color = Color.argb(80, 170, 0, 255)
                     canvas.drawCircle(proj[0], proj[1], r * 1.8f * pulse, obstaclePaint)
                     obstaclePaint.color = Color.argb(120, 200, 50, 255)
                     canvas.drawCircle(proj[0], proj[1], r * 1.3f * pulse, obstaclePaint)
 
-                    // Spiral arms (swirling)
+                    // Spiral arms
                     obstaclePaint.style = Paint.Style.STROKE
                     obstaclePaint.color = 0xFFCC44FF.toInt()
                     obstaclePaint.strokeWidth = maxOf(2f, proj[2] * 5f)
@@ -269,19 +321,17 @@ class Canvas3DRenderer {
                     obstaclePaint.style = Paint.Style.FILL
                     obstaclePaint.color = Color.argb(200, 220, 100, 255)
                     canvas.drawCircle(proj[0], proj[1], r * 0.2f * pulse, obstaclePaint)
-
-                    // Bright core
                     obstaclePaint.color = 0xFFFFFFFF.toInt()
                     canvas.drawCircle(proj[0], proj[1], r * 0.08f, obstaclePaint)
 
-                    // Warning label when close
+                    // Label
                     if (r > 20f) {
                         val labelPaint2 = android.graphics.Paint().apply {
                             color = 0xFFCC44FF.toInt(); textSize = 24f; textAlign = Paint.Align.CENTER
                             isAntiAlias = true; isFakeBoldText = true
                         }
                         labelPaint2.setShadowLayer(6f, 0f, 0f, 0xFFCC44FF.toInt())
-                        canvas.drawText("GRAVITY WELL", proj[0], proj[1] + r * 1.5f, labelPaint2)
+                        canvas.drawText("GRAVITY WELL", proj[0], proj[1] + r * 1.8f, labelPaint2)
                     }
                 }
             }

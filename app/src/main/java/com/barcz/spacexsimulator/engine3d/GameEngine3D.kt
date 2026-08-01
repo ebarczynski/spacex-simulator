@@ -150,30 +150,41 @@ class GameEngine3D {
         obstacles.clear()
         var pos = 400f
         while (pos < trackLength - 500f) {
-            // Generate a "wave" of 1-3 obstacles, but ALWAYS leave a dodgable gap
-            val waveSize = 1 + rng.nextInt(3)
-            // Pick lanes for this wave, guaranteeing at least one gap
-            // Track is -1 to 1. Divide into 3 lanes: left (-0.6), center (0), right (0.6)
-            val lanes = mutableListOf<Float>()
-            val availableLanes = mutableListOf(-0.6f, 0f, 0.6f)
-            for (i in 0 until minOf(waveSize, 2)) { // max 2 obstacles per wave = always a gap
-                if (availableLanes.isEmpty()) break
-                val laneIdx = rng.nextInt(availableLanes.size)
-                lanes.add(availableLanes.removeAt(laneIdx))
-            }
-            for (lane in lanes) {
-                val typeRoll = rng.nextFloat()
-                val type = when {
-                    typeRoll < 0.35f -> Obstacle.Type.ASTEROID
-                    typeRoll < 0.55f -> Obstacle.Type.FUEL_POD
-                    typeRoll < 0.70f -> Obstacle.Type.BOOST_PAD
-                    else -> Obstacle.Type.GRAVITY_WELL
+            // Each wave is EITHER hazards (asteroids) OR pickups (fuel/boost/gravitywell)
+            // NEVER mix asteroids with gravity wells — prevents pull-into-death
+            val isHazardWave = rng.nextFloat() < 0.45f
+
+            if (isHazardWave) {
+                // 1-2 asteroids, always leave a gap
+                val availableLanes = mutableListOf(-0.6f, 0f, 0.6f)
+                val count = if (rng.nextFloat() < 0.4f) 2 else 1
+                for (i in 0 until count) {
+                    if (availableLanes.isEmpty()) break
+                    val laneIdx = rng.nextInt(availableLanes.size)
+                    val lane = availableLanes.removeAt(laneIdx)
+                    val laneJitter = lane + (rng.nextFloat() - 0.5f) * 0.1f
+                    obstacles.add(Obstacle(pos, laneJitter, Obstacle.Type.ASTEROID, phase = rng.nextFloat() * 6.28f))
                 }
-                val laneJitter = lane + (rng.nextFloat() - 0.5f) * 0.1f
-                obstacles.add(Obstacle(pos, laneJitter, type, phase = rng.nextFloat() * 6.28f))
+            } else {
+                // Pickup wave: fuel, boost, or gravity well — safe to hit!
+                val availableLanes = mutableListOf(-0.6f, 0f, 0.6f)
+                val count = if (rng.nextFloat() < 0.3f) 2 else 1
+                for (i in 0 until count) {
+                    if (availableLanes.isEmpty()) break
+                    val laneIdx = rng.nextInt(availableLanes.size)
+                    val lane = availableLanes.removeAt(laneIdx)
+                    val typeRoll = rng.nextFloat()
+                    val type = when {
+                        typeRoll < 0.45f -> Obstacle.Type.FUEL_POD
+                        typeRoll < 0.75f -> Obstacle.Type.BOOST_PAD
+                        else -> Obstacle.Type.GRAVITY_WELL
+                    }
+                    val laneJitter = lane + (rng.nextFloat() - 0.5f) * 0.1f
+                    obstacles.add(Obstacle(pos, laneJitter, type, phase = rng.nextFloat() * 6.28f))
+                }
             }
-            // Gap between waves — enough time to react at max speed
-            pos += 200f + rng.nextFloat() * 250f
+            // Gap between waves
+            pos += 220f + rng.nextFloat() * 280f
         }
     }
 
@@ -304,11 +315,12 @@ class GameEngine3D {
                         }
                     }
                     Obstacle.Type.GRAVITY_WELL -> {
-                        // Gravity well gently pulls ship toward its lane — steerable
-                        if (dist < 120f) {
-                            val pull = (1f - dist / 120f) * 0.25f * dt
+                        // Gravity well gently pulls ship toward center of the well
+                        if (dist < 150f) {
+                            val pull = (1f - dist / 150f) * 0.15f * dt
                             shipX += (obs.lane - shipX) * pull
-                            if (lateralDist < 0.12f && dist < 30f) {
+                            // Slingshot reward — wider hit zone, always beneficial
+                            if (lateralDist < 0.25f && dist < 35f) {
                                 obs.hit = true
                                 score += 200
                                 shipBoost = 1.5f
